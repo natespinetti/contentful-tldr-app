@@ -1,32 +1,4 @@
 {
-  "functions": [
-    {
-      "id": "generateTldrFn",
-      "name": "Generate TL;DR Function",
-      "description": "Summarizes entry content into a TL;DR plus key takeaways using OpenAI.",
-      "path": "functions/generate-tldr.js",
-      "entryFile": "functions/generate-tldr.ts",
-      "allowNetworks": ["api.openai.com"],
-      "accepts": ["appaction.call"]
-    }
-  ],
-  "actions": [
-    {
-      "id": "generateTldr",
-      "name": "Generate TL;DR",
-      "description": "Generates a TL;DR summary from the provided entry content.",
-      "type": "function-invocation",
-      "functionId": "generateTldrFn",
-      "category": "Custom",
-      "parameters": [
-        {
-          "id": "content",
-          "name": "Content",
-          "description": "The combined text content of the entry to summarize.",
-          "type": "Text",
-          "required": true
-        }
-      ]
-    }
-  ]
+  "functions": [],
+  "actions": []
 }

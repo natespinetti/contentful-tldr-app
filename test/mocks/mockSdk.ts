@@ -16,6 +16,12 @@ const mockSdk: any = {
   locales: {
     default: 'en-US',
   },
+  parameters: {
+    installation: {
+      openaiApiKey: 'sk-test',
+      openaiModel: 'gpt-4o',
+    },
+  },
   notifier: {
     success: vi.fn(),
     error: vi.fn(),

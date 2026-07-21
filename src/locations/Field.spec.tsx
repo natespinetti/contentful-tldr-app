@@ -49,22 +49,25 @@ describe('Field component', () => {
         { id: 'body', name: 'Body', type: 'Text' },
       ],
     });
-    mockSdk.cma.appActionCall.createWithResponse.mockResolvedValue({
-      response: { body: JSON.stringify({ ok: true, tldr: 'TL;DR: generated summary' }) },
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: 'TL;DR: generated summary' } }],
+      }),
     });
+    vi.stubGlobal('fetch', fetchMock);
 
     const { getByText } = render(<Field />);
     fireEvent.click(getByText('Generate TL;DR'));
 
-    await waitFor(() =>
-      expect(mockSdk.cma.appActionCall.createWithResponse).toHaveBeenCalled()
-    );
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
 
-    const [, { parameters }] = mockSdk.cma.appActionCall.createWithResponse.mock.calls[0];
-    expect(parameters.content).toContain('Landing page title');
-    expect(parameters.content).toContain('Hero block heading');
-    expect(parameters.content).toContain('Hero block body copy');
-    expect(parameters.content).toContain('[Hero block]');
+    const requestBody = JSON.parse(fetchMock.mock.calls[0][1].body);
+    const content = requestBody.messages[1].content;
+    expect(content).toContain('Landing page title');
+    expect(content).toContain('Hero block heading');
+    expect(content).toContain('Hero block body copy');
+    expect(content).toContain('[Hero block]');
 
     await waitFor(() =>
       expect(mockSdk.field.setValue).toHaveBeenCalledWith('TL;DR: generated summary')

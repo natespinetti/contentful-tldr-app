@@ -3,6 +3,7 @@ import { Button, Flex, Note, Textarea } from '@contentful/f36-components';
 import { FieldAppSDK } from '@contentful/app-sdk';
 import { useSDK } from '@contentful/react-apps-toolkit';
 import { documentToPlainTextString } from '@contentful/rich-text-plain-text-renderer';
+import { generateTldr } from '../lib/generateTldr';
 
 const TEXTUAL_FIELD_TYPES = ['Symbol', 'Text', 'RichText'];
 
@@ -192,23 +193,20 @@ const Field = () => {
         return;
       }
 
-      const { response } = await sdk.cma.appActionCall.createWithResponse(
-        {
-          spaceId: sdk.ids.space,
-          environmentId: sdk.ids.environmentAlias ?? sdk.ids.environment,
-          appDefinitionId: sdk.ids.app!,
-          appActionId: 'generateTldr',
-        },
-        { parameters: { content } }
-      );
-
-      const result = JSON.parse(response.body);
-      if (!result.ok) {
-        throw new Error(result.error ?? 'TL;DR generation failed.');
+      const { openaiApiKey, openaiModel } = sdk.parameters.installation as {
+        openaiApiKey?: string;
+        openaiModel?: string;
+      };
+      if (!openaiApiKey) {
+        throw new Error(
+          'OpenAI API key is not configured. Set it on the app configuration screen and save.'
+        );
       }
 
-      await sdk.field.setValue(result.tldr);
-      setValue(result.tldr);
+      const tldr = await generateTldr(content, openaiApiKey, openaiModel || undefined);
+
+      await sdk.field.setValue(tldr);
+      setValue(tldr);
       sdk.notifier.success('TL;DR generated. Review and tweak before publishing.');
     } catch (e) {
       const message = e instanceof Error ? e.message : 'TL;DR generation failed.';

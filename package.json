@@ -16,7 +16,7 @@
   "scripts": {
     "start": "vite",
     "dev": "vite",
-    "build": "vite build && contentful-app-scripts build-functions --ci",
+    "build": "vite build",
     "preview": "vite preview",
     "test": "vitest",
     "test:ci": "vitest run",

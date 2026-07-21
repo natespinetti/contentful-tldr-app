@@ -6,9 +6,9 @@ Why: competitor pages (Motivosity, Betterworks, Achievers, Reclaim) all open wit
 
 ## How it works
 
-- **Entry field location** (`src/locations/Field.tsx`): renders a textarea for the TL;DR field plus the Generate TL;DR button. On click it gathers all other text fields from the entry and invokes the `generateTldr` App Action.
-- **App Action + Function** (`functions/generate-tldr.ts`): runs server-side on Contentful infrastructure, calls OpenAI's Chat Completions API, and returns the summary. The OpenAI API key never reaches the browser bundle.
-- **Config screen** (`src/locations/ConfigScreen.tsx`): where a space admin sets the OpenAI API key and (optionally) model. Stored as app installation parameters and read by the function at runtime.
+- **Entry field location** (`src/locations/Field.tsx`): renders a textarea for the TL;DR field plus the Generate TL;DR button. On click it gathers all other text fields from the entry, resolves linked block entries (e.g. a landing page's Blocks field, up to 2 levels deep), and calls OpenAI's Chat Completions API with the combined content.
+- **Config screen** (`src/locations/ConfigScreen.tsx`): where a space admin sets the OpenAI API key and (optionally) model. Stored as app installation parameters.
+- The OpenAI call currently happens client-side because the Contentful organization is not entitled to App Functions. A server-side App Action function is kept ready in `functions/generate-tldr.ts` (see the note in that file for how to re-enable it after an org upgrade), which would keep the API key out of the browser.
 
 ## Local development
 
@@ -21,31 +21,22 @@ npm run build    # production bundle + function bundle into ./build
 
 ## Deploy & install
 
-1. Create the app definition (interactive; needs a CMA token with org access):
+The app is deployed as app definition `3mnYs5x7TWl0ClS5o6eUXJ` ("TLDR App") in org `7wegjkedNtsZG0CsU15qbj`, hosted on Contentful (bundle upload). To ship a new version:
 
-   ```bash
-   npm run create-app-definition
-   ```
+```bash
+npm run build
+CONTENTFUL_ORG_ID=7wegjkedNtsZG0CsU15qbj \
+CONTENTFUL_APP_DEF_ID=3mnYs5x7TWl0ClS5o6eUXJ \
+CONTENTFUL_ACCESS_TOKEN=$(python3 -c "import json;print(json.load(open('$HOME/.contentfulrc.json'))['managementToken'])") \
+npm run upload-ci
+```
 
-   - App location: **Entry field** (field types: Text) and **App configuration screen**.
-   - Frontend: your hosted URL, or use Contentful hosting via the upload step below.
+To develop locally instead, run `npm start` and point the app definition's frontend at the dev server URL; switch back by re-running the upload (which re-activates Contentful hosting).
 
-2. Build and upload the bundle (includes the function):
+Install checklist for a new space/environment:
 
-   ```bash
-   npm run build
-   npm run upload
-   ```
-
-3. Create the App Action from the manifest:
-
-   ```bash
-   CONTENTFUL_ORG_ID=... CONTENTFUL_APP_DEF_ID=... CONTENTFUL_ACCESS_TOKEN=... npm run upsert-actions
-   ```
-
-4. Install the app into your space/environment, paste your OpenAI API key on the configuration screen, and save.
-
-5. On your content type, open the TL;DR field's **Appearance** settings and select this app as the editor.
+1. Install the app, paste your OpenAI API key on the configuration screen, and save.
+2. On your content type, open the TL;DR field's **Appearance** settings and select this app as the editor.
 
 ## Future phase: auto-generate on publish
 
