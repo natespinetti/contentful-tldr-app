@@ -9,7 +9,7 @@ Adds a **Generate TL;DR** button under a Rich Text field in the Contentful entry
 - **Config screen**: optional OpenAI key / model / API base URL (installation parameters).
 
 Default API base: `https://3cr4uu53af.execute-api.us-east-2.amazonaws.com`  
-Request path: `POST /generate-tldr`
+Request path: `POST /TLDR_Generator`
 
 ## Lambda setup (copy-paste)
 
@@ -18,15 +18,15 @@ Request path: `POST /generate-tldr`
 3. Set handler to `index.handler`.
 4. Optional env vars: `OPENAI_API_KEY`, `OPENAI_MODEL`.
 5. API Gateway HTTP API (or REST):
-   - Route: `POST /generate-tldr` → this Lambda
-   - Also allow `OPTIONS /generate-tldr` (CORS), or use the Lambda’s built-in OPTIONS response
-   - Integrate with your existing stage URL so the full URL is:
-     `https://3cr4uu53af.execute-api.us-east-2.amazonaws.com/generate-tldr`
+   - Route: `POST /TLDR_Generator` → this Lambda
+   - Also allow `OPTIONS /TLDR_Generator` (CORS), or use the Lambda’s built-in OPTIONS response
+   - Full URL:
+     `https://3cr4uu53af.execute-api.us-east-2.amazonaws.com/TLDR_Generator`
 
 Quick test:
 
 ```bash
-curl -s -X POST 'https://3cr4uu53af.execute-api.us-east-2.amazonaws.com/generate-tldr' \
+curl -s -X POST 'https://3cr4uu53af.execute-api.us-east-2.amazonaws.com/TLDR_Generator' \
   -H 'Content-Type: application/json' \
   -d '{"content":"Title: Hello\n\nBody: World","openaiApiKey":"sk-..."}'
 ```

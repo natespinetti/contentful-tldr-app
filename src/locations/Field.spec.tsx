@@ -79,7 +79,7 @@ describe('Field component', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
 
     const [url, options] = fetchMock.mock.calls[0];
-    expect(url).toContain('/generate-tldr');
+    expect(url).toContain('/TLDR_Generator');
     const body = JSON.parse(options.body);
     expect(body.content).toContain('Landing page title');
     expect(body.content).toContain('Hero block heading');

@@ -35,7 +35,7 @@ export async function callGenerateTldrApi(
     result = (await response.json()) as GenerateTldrApiResult;
   } catch {
     throw new Error(
-      `TL;DR API returned a non-JSON response (${response.status}). Check API Gateway routing to /generate-tldr.`
+      `TL;DR API returned a non-JSON response (${response.status}). Check API Gateway routing to /TLDR_Generator.`
     );
   }
 

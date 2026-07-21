@@ -3,7 +3,7 @@
  * (or zip as index.mjs with handler `index.handler`).
  *
  * API Gateway (HTTP API or REST):
- * - Method: ANY or POST + OPTIONS on path `/generate-tldr` (or `$default` root)
+ * - Method: ANY or POST + OPTIONS on path `/TLDR_Generator`
  * - Enable CORS if the console asks, or rely on the OPTIONS handling below
  *
  * Optional Lambda env var:
