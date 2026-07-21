@@ -1,6 +1,7 @@
 import Field from './Field';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import { mockCma, mockSdk } from '../../test/mocks';
+import { BLOCKS } from '@contentful/rich-text-types';
 import { vi } from 'vitest';
 
 vi.mock('@contentful/react-apps-toolkit', () => ({
@@ -8,8 +9,6 @@ vi.mock('@contentful/react-apps-toolkit', () => ({
   useCMA: () => mockCma,
 }));
 
-// The rich text editor pulls in heavy editor internals that need a real
-// browser; the component under test only mounts it.
 vi.mock('@contentful/field-editor-rich-text', () => ({
   RichTextEditor: () => <div data-testid="rich-text-editor" />,
 }));
@@ -25,7 +24,7 @@ describe('Field component', () => {
     mockSdk.contentType.fields = [
       { id: 'title', name: 'Title', type: 'Symbol' },
       { id: 'blocks', name: 'Blocks', type: 'Array', items: { type: 'Link', linkType: 'Entry' } },
-      { id: 'tldr', name: 'TL;DR', type: 'Text' },
+      { id: 'tldr', name: 'TL;DR', type: 'RichText' },
     ];
     mockSdk.entry.fields = {
       title: {
@@ -55,20 +54,22 @@ describe('Field component', () => {
         { id: 'body', name: 'Body', type: 'Text' },
       ],
     });
+
+    const tldrDocument = {
+      nodeType: BLOCKS.DOCUMENT,
+      data: {},
+      content: [
+        {
+          nodeType: BLOCKS.PARAGRAPH,
+          data: {},
+          content: [{ nodeType: 'text', value: 'generated summary', marks: [], data: {} }],
+        },
+      ],
+    };
+
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({
-        choices: [
-          {
-            message: {
-              content: JSON.stringify({
-                summary: 'TL;DR: generated summary',
-                takeaways: ['First takeaway', 'Second takeaway'],
-              }),
-            },
-          },
-        ],
-      }),
+      json: async () => ({ ok: true, tldr: tldrDocument }),
     });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -77,21 +78,14 @@ describe('Field component', () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
 
-    const requestBody = JSON.parse(fetchMock.mock.calls[0][1].body);
-    const content = requestBody.messages[1].content;
-    expect(content).toContain('Landing page title');
-    expect(content).toContain('Hero block heading');
-    expect(content).toContain('Hero block body copy');
-    expect(content).toContain('[Hero block]');
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(url).toContain('/generate-tldr');
+    const body = JSON.parse(options.body);
+    expect(body.content).toContain('Landing page title');
+    expect(body.content).toContain('Hero block heading');
+    expect(body.content).toContain('Hero block body copy');
+    expect(body.content).toContain('[Hero block]');
 
-    // A rich text document is saved: summary paragraph (with the leading
-    // "TL;DR:" label stripped), bold lead-in, and a bulleted list.
-    await waitFor(() => expect(mockSdk.field.setValue).toHaveBeenCalled());
-    const savedDocument = mockSdk.field.setValue.mock.calls[0][0];
-    expect(savedDocument.nodeType).toBe('document');
-    expect(savedDocument.content[0].content[0].value).toBe('generated summary');
-    expect(savedDocument.content[1].content[0].value).toBe('Key takeaways:');
-    expect(savedDocument.content[2].nodeType).toBe('unordered-list');
-    expect(savedDocument.content[2].content).toHaveLength(2);
+    await waitFor(() => expect(mockSdk.field.setValue).toHaveBeenCalledWith(tldrDocument));
   });
 });

@@ -4,7 +4,7 @@ import { FieldAppSDK } from '@contentful/app-sdk';
 import { useSDK } from '@contentful/react-apps-toolkit';
 import { documentToPlainTextString } from '@contentful/rich-text-plain-text-renderer';
 import { RichTextEditor } from '@contentful/field-editor-rich-text';
-import { generateTldr } from '../lib/generateTldr';
+import { callGenerateTldrApi } from '../lib/callGenerateTldrApi';
 
 const TEXTUAL_FIELD_TYPES = ['Symbol', 'Text', 'RichText'];
 
@@ -180,17 +180,18 @@ const Field = () => {
         return;
       }
 
-      const { openaiApiKey, openaiModel } = sdk.parameters.installation as {
+      const { openaiApiKey, openaiModel, tldrApiUrl } = sdk.parameters.installation as {
         openaiApiKey?: string;
         openaiModel?: string;
+        tldrApiUrl?: string;
       };
-      if (!openaiApiKey) {
-        throw new Error(
-          'OpenAI API key is not configured. Set it on the app configuration screen and save.'
-        );
-      }
 
-      const tldrDocument = await generateTldr(content, openaiApiKey, openaiModel || undefined);
+      const tldrDocument = await callGenerateTldrApi({
+        content,
+        openaiApiKey,
+        openaiModel,
+        apiBaseUrl: tldrApiUrl,
+      });
 
       await sdk.field.setValue(tldrDocument);
       sdk.notifier.success('TL;DR generated. Review and tweak before publishing.');
