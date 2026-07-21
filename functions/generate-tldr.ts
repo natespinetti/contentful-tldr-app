@@ -21,8 +21,10 @@ type GenerateTldrParameters = {
   content: string;
 };
 
+import type { Document } from '@contentful/rich-text-types';
+
 type GenerateTldrResult =
-  | { ok: true; tldr: string }
+  | { ok: true; tldr: Document }
   | { ok: false; error: string };
 
 export const handler: FunctionEventHandler<FunctionTypeEnum.AppActionCall> = async (

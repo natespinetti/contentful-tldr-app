@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Button, Flex, Note, Textarea } from '@contentful/f36-components';
+import { Button, Flex, Note } from '@contentful/f36-components';
 import { FieldAppSDK } from '@contentful/app-sdk';
 import { useSDK } from '@contentful/react-apps-toolkit';
 import { documentToPlainTextString } from '@contentful/rich-text-plain-text-renderer';
+import { RichTextEditor } from '@contentful/field-editor-rich-text';
 import { generateTldr } from '../lib/generateTldr';
 
 const TEXTUAL_FIELD_TYPES = ['Symbol', 'Text', 'RichText'];
@@ -159,29 +160,15 @@ async function collectEntryContent(sdk: FieldAppSDK): Promise<string> {
 
 const Field = () => {
   const sdk = useSDK<FieldAppSDK>();
-  const [value, setValue] = useState<string>(sdk.field.getValue() ?? '');
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     sdk.window.startAutoResizer();
-    const detach = sdk.field.onValueChanged((newValue?: string) => {
-      setValue(newValue ?? '');
-    });
     return () => {
-      detach();
       sdk.window.stopAutoResizer();
     };
   }, [sdk]);
-
-  const handleChange = async (newValue: string) => {
-    setValue(newValue);
-    if (newValue) {
-      await sdk.field.setValue(newValue);
-    } else {
-      await sdk.field.removeValue();
-    }
-  };
 
   const handleGenerate = async () => {
     setError(null);
@@ -203,10 +190,9 @@ const Field = () => {
         );
       }
 
-      const tldr = await generateTldr(content, openaiApiKey, openaiModel || undefined);
+      const tldrDocument = await generateTldr(content, openaiApiKey, openaiModel || undefined);
 
-      await sdk.field.setValue(tldr);
-      setValue(tldr);
+      await sdk.field.setValue(tldrDocument);
       sdk.notifier.success('TL;DR generated. Review and tweak before publishing.');
     } catch (e) {
       const message = e instanceof Error ? e.message : 'TL;DR generation failed.';
@@ -219,13 +205,7 @@ const Field = () => {
 
   return (
     <Flex flexDirection="column" gap="spacingS">
-      <Textarea
-        value={value}
-        onChange={(e) => handleChange(e.target.value)}
-        rows={6}
-        placeholder="A compressed TL;DR summary of this entry. Generate one automatically or write your own."
-        isDisabled={isGenerating}
-      />
+      <RichTextEditor sdk={sdk} isInitiallyDisabled={false} />
       <Flex>
         <Button
           variant="secondary"

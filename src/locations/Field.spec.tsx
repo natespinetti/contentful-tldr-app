@@ -8,6 +8,12 @@ vi.mock('@contentful/react-apps-toolkit', () => ({
   useCMA: () => mockCma,
 }));
 
+// The rich text editor pulls in heavy editor internals that need a real
+// browser; the component under test only mounts it.
+vi.mock('@contentful/field-editor-rich-text', () => ({
+  RichTextEditor: () => <div data-testid="rich-text-editor" />,
+}));
+
 describe('Field component', () => {
   it('renders the Generate TL;DR button', () => {
     const { getByText } = render(<Field />);
@@ -52,7 +58,16 @@ describe('Field component', () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
-        choices: [{ message: { content: 'TL;DR: generated summary' } }],
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                summary: 'TL;DR: generated summary',
+                takeaways: ['First takeaway', 'Second takeaway'],
+              }),
+            },
+          },
+        ],
       }),
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -69,7 +84,14 @@ describe('Field component', () => {
     expect(content).toContain('Hero block body copy');
     expect(content).toContain('[Hero block]');
 
-    // A leading "TL;DR:" label from the model is stripped before saving.
-    await waitFor(() => expect(mockSdk.field.setValue).toHaveBeenCalledWith('generated summary'));
+    // A rich text document is saved: summary paragraph (with the leading
+    // "TL;DR:" label stripped), bold lead-in, and a bulleted list.
+    await waitFor(() => expect(mockSdk.field.setValue).toHaveBeenCalled());
+    const savedDocument = mockSdk.field.setValue.mock.calls[0][0];
+    expect(savedDocument.nodeType).toBe('document');
+    expect(savedDocument.content[0].content[0].value).toBe('generated summary');
+    expect(savedDocument.content[1].content[0].value).toBe('Key takeaways:');
+    expect(savedDocument.content[2].nodeType).toBe('unordered-list');
+    expect(savedDocument.content[2].content).toHaveLength(2);
   });
 });
