@@ -69,8 +69,7 @@ describe('Field component', () => {
     expect(content).toContain('Hero block body copy');
     expect(content).toContain('[Hero block]');
 
-    await waitFor(() =>
-      expect(mockSdk.field.setValue).toHaveBeenCalledWith('TL;DR: generated summary')
-    );
+    // A leading "TL;DR:" label from the model is stripped before saving.
+    await waitFor(() => expect(mockSdk.field.setValue).toHaveBeenCalledWith('generated summary'));
   });
 });

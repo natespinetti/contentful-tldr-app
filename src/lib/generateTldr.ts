@@ -1,7 +1,7 @@
 const SYSTEM_PROMPT = `You are a content editor writing the answer block that sits at the very top of an article.
 Given the full text of an article, produce a compressed, skimmable summary in this exact plain-text format:
 
-TL;DR: <one or two punchy sentences that directly answer the article's core question, leading with the single most important conclusion>
+<one or two punchy sentences that directly answer the article's core question, leading with the single most important conclusion>
 
 Key takeaways:
 - <takeaway 1>
@@ -9,6 +9,7 @@ Key takeaways:
 - <takeaway 3>
 
 Rules:
+- Do NOT begin with a label like "TL;DR:" or "Summary:" - start directly with the summary sentences.
 - 3 to 5 takeaways, each a single short sentence packed with the concrete facts, names, or numbers from the article.
 - No marketing fluff, no restating the title, no "this article discusses" framing.
 - Plain text only: no markdown headings, no bold markers, no numbering.
@@ -53,5 +54,6 @@ export async function generateTldr(
   if (!tldr) {
     throw new Error('OpenAI returned an empty response.');
   }
-  return tldr;
+  // Defensive: strip a leading label if the model adds one anyway.
+  return tldr.replace(/^\s*(TL;?DR|Summary)\s*:\s*/i, '');
 }
