@@ -11,6 +11,10 @@ const mockSdk: any = {
     app: 'test-app',
     space: 'test-space',
     environment: 'master',
+    entry: 'test-entry',
+  },
+  locales: {
+    default: 'en-US',
   },
   notifier: {
     success: vi.fn(),
@@ -52,6 +56,12 @@ const mockSdk: any = {
   cma: {
     appActionCall: {
       createWithResponse: vi.fn(),
+    },
+    entry: {
+      get: vi.fn(),
+    },
+    contentType: {
+      get: vi.fn(),
     },
   },
 };

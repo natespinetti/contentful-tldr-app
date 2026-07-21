@@ -6,20 +6,111 @@ import { documentToPlainTextString } from '@contentful/rich-text-plain-text-rend
 
 const TEXTUAL_FIELD_TYPES = ['Symbol', 'Text', 'RichText'];
 
-/**
- * Collects every text-bearing field on the entry (except the TL;DR field
- * itself) into a labeled plain-text blob for summarization.
- */
-function collectEntryContent(sdk: FieldAppSDK): string {
-  const locale = sdk.field.locale;
-  const sections: string[] = [];
+// How many levels of linked entries (blocks, and blocks nested inside
+// blocks) to resolve when gathering content.
+const MAX_REFERENCE_DEPTH = 2;
 
-  for (const ctField of sdk.contentType.fields) {
-    if (ctField.id === sdk.field.id) continue;
+type EntryLink = { sys?: { type?: string; linkType?: string; id?: string } };
+
+function isEntryLink(value: unknown): value is EntryLink & { sys: { id: string } } {
+  const link = value as EntryLink;
+  return link?.sys?.type === 'Link' && link.sys.linkType === 'Entry' && Boolean(link.sys.id);
+}
+
+function plainTextFromValue(fieldType: string, itemsType: string | undefined, value: unknown): string {
+  if (fieldType === 'RichText') {
+    return documentToPlainTextString(value as Parameters<typeof documentToPlainTextString>[0]);
+  }
+  if (fieldType === 'Array' && itemsType === 'Symbol') {
+    return (value as string[]).join(', ');
+  }
+  return String(value);
+}
+
+/**
+ * Resolves a linked entry via the CMA and extracts its textual content,
+ * recursing into any entries it links to (nested blocks) up to
+ * MAX_REFERENCE_DEPTH.
+ */
+async function collectLinkedEntryContent(
+  sdk: FieldAppSDK,
+  entryId: string,
+  locale: string,
+  depth: number,
+  visited: Set<string>,
+  contentTypeCache: Map<string, any>
+): Promise<string[]> {
+  if (depth > MAX_REFERENCE_DEPTH || visited.has(entryId)) return [];
+  visited.add(entryId);
+
+  let entry: any;
+  try {
+    entry = await sdk.cma.entry.get({ entryId });
+  } catch {
+    // Broken or inaccessible reference; skip it rather than failing the whole run.
+    return [];
+  }
+
+  const contentTypeId = entry.sys.contentType.sys.id;
+  let contentType = contentTypeCache.get(contentTypeId);
+  if (!contentType) {
+    contentType = await sdk.cma.contentType.get({ contentTypeId });
+    contentTypeCache.set(contentTypeId, contentType);
+  }
+
+  const defaultLocale = sdk.locales.default;
+  const sections: string[] = [];
+  const nestedLinks: string[] = [];
+
+  for (const ctField of contentType.fields as any[]) {
+    const localized = entry.fields?.[ctField.id];
+    if (!localized) continue;
+    const value = localized[locale] ?? localized[defaultLocale];
+    if (value === undefined || value === null) continue;
 
     const isTextual = TEXTUAL_FIELD_TYPES.includes(ctField.type);
     const isSymbolArray = ctField.type === 'Array' && ctField.items?.type === 'Symbol';
-    if (!isTextual && !isSymbolArray) continue;
+
+    if (isTextual || isSymbolArray) {
+      const text = plainTextFromValue(ctField.type, ctField.items?.type, value).trim();
+      if (text) sections.push(`${ctField.name}: ${text}`);
+    } else if (isEntryLink(value)) {
+      nestedLinks.push(value.sys.id);
+    } else if (Array.isArray(value)) {
+      for (const item of value) {
+        if (isEntryLink(item)) nestedLinks.push(item.sys.id);
+      }
+    }
+  }
+
+  const result: string[] = [];
+  if (sections.length > 0) {
+    result.push(`[${contentType.name} block]\n${sections.join('\n')}`);
+  }
+
+  for (const nestedId of nestedLinks) {
+    result.push(
+      ...(await collectLinkedEntryContent(sdk, nestedId, locale, depth + 1, visited, contentTypeCache))
+    );
+  }
+
+  return result;
+}
+
+/**
+ * Collects every text-bearing field on the entry (except the TL;DR field
+ * itself) into a labeled plain-text blob for summarization. Reference
+ * fields (e.g. a landing page's dynamic Blocks field) are resolved via the
+ * CMA and their textual content is included too.
+ */
+async function collectEntryContent(sdk: FieldAppSDK): Promise<string> {
+  const locale = sdk.field.locale;
+  const sections: string[] = [];
+  const visited = new Set<string>([sdk.ids.entry]);
+  const contentTypeCache = new Map<string, any>();
+
+  for (const ctField of sdk.contentType.fields) {
+    if (ctField.id === sdk.field.id) continue;
 
     const entryField = sdk.entry.fields[ctField.id];
     if (!entryField) continue;
@@ -29,17 +120,36 @@ function collectEntryContent(sdk: FieldAppSDK): string {
       : entryField.getValue();
     if (value === undefined || value === null) continue;
 
-    let text = '';
-    if (ctField.type === 'RichText') {
-      text = documentToPlainTextString(value);
-    } else if (isSymbolArray) {
-      text = (value as string[]).join(', ');
-    } else {
-      text = String(value);
+    const isTextual = TEXTUAL_FIELD_TYPES.includes(ctField.type);
+    const isSymbolArray = ctField.type === 'Array' && ctField.items?.type === 'Symbol';
+
+    if (isTextual || isSymbolArray) {
+      const text = plainTextFromValue(ctField.type, ctField.items?.type, value).trim();
+      if (text) sections.push(`${ctField.name}:\n${text}`);
+      continue;
     }
 
-    if (text.trim()) {
-      sections.push(`${ctField.name}:\n${text.trim()}`);
+    // Reference fields: a single linked entry, or an array of linked
+    // entries such as a landing page's Blocks field.
+    const links: string[] = [];
+    if (isEntryLink(value)) {
+      links.push(value.sys.id);
+    } else if (Array.isArray(value)) {
+      for (const item of value) {
+        if (isEntryLink(item)) links.push(item.sys.id);
+      }
+    }
+
+    if (links.length > 0) {
+      const blockSections: string[] = [];
+      for (const entryId of links) {
+        blockSections.push(
+          ...(await collectLinkedEntryContent(sdk, entryId, locale, 1, visited, contentTypeCache))
+        );
+      }
+      if (blockSections.length > 0) {
+        sections.push(`${ctField.name}:\n\n${blockSections.join('\n\n')}`);
+      }
     }
   }
 
@@ -74,15 +184,14 @@ const Field = () => {
 
   const handleGenerate = async () => {
     setError(null);
-
-    const content = collectEntryContent(sdk);
-    if (!content) {
-      setError('No text content found on this entry to summarize. Fill in some fields first.');
-      return;
-    }
-
     setIsGenerating(true);
     try {
+      const content = await collectEntryContent(sdk);
+      if (!content) {
+        setError('No text content found on this entry to summarize. Fill in some fields first.');
+        return;
+      }
+
       const { response } = await sdk.cma.appActionCall.createWithResponse(
         {
           spaceId: sdk.ids.space,
