@@ -30,20 +30,22 @@ export async function callGenerateTldrApi(
     }),
   });
 
-  let result: GenerateTldrApiResult;
+  const rawText = await response.text();
+  let result: GenerateTldrApiResult | Record<string, unknown>;
   try {
-    result = (await response.json()) as GenerateTldrApiResult;
+    result = JSON.parse(rawText) as GenerateTldrApiResult;
   } catch {
     throw new Error(
-      `TL;DR API returned a non-JSON response (${response.status}). Check API Gateway routing to /TLDR_Generator.`
+      `TL;DR API returned non-JSON (${response.status}) from ${url}: ${rawText.slice(0, 300)}`
     );
   }
 
-  if (!response.ok || !result.ok) {
-    throw new Error(
-      (!result.ok && result.error) || `TL;DR API failed (${response.status}).`
-    );
+  if (!response.ok || (result as GenerateTldrApiResult).ok !== true) {
+    const typed = result as { ok?: boolean; error?: string; message?: string };
+    const detail =
+      typed.error || typed.message || rawText.slice(0, 300) || `HTTP ${response.status}`;
+    throw new Error(`TL;DR API failed (${response.status}): ${detail}`);
   }
 
-  return result.tldr;
+  return (result as Extract<GenerateTldrApiResult, { ok: true }>).tldr;
 }

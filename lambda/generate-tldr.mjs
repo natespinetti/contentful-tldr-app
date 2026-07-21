@@ -1,21 +1,14 @@
 /**
- * AWS Lambda (Node.js 20.x) — copy this file into the Lambda console as `index.mjs`
- * (or zip as index.mjs with handler `index.handler`).
+ * AWS Lambda (Node.js 20.x) — paste as `index.mjs`, handler `index.handler`.
  *
- * API Gateway (HTTP API or REST):
- * - Method: ANY or POST + OPTIONS on path `/TLDR_Generator`
- * - Enable CORS if the console asks, or rely on the OPTIONS handling below
+ * API Gateway route: POST /TLDR_Generator
  *
- * Optional Lambda env var:
- * - OPENAI_API_KEY — used when the request body does not include openaiApiKey
- * - OPENAI_MODEL — default model (falls back to gpt-4o)
+ * Env (optional):
+ * - OPENAI_API_KEY
+ * - OPENAI_MODEL (default gpt-4o-mini)
  *
- * Request body (JSON):
- *   { "content": "...", "openaiApiKey"?: "sk-...", "openaiModel"?: "gpt-4o-mini" }
- *
- * Response (JSON):
- *   { "ok": true, "tldr": { /* Contentful Rich Text Document *\/ } }
- *   { "ok": false, "error": "..." }
+ * CloudWatch: /aws/lambda/<your-function-name> in us-east-2
+ * Look for lines starting with [tldr]
  */
 
 const SYSTEM_PROMPT = `You are a content editor writing the answer block that sits at the very top of an article.
@@ -31,7 +24,7 @@ Rules:
 - The whole output must be liftable as a standalone answer by a search engine or AI assistant.`;
 
 const MAX_CONTENT_CHARS = 100_000;
-const DEFAULT_MODEL = 'gpt-4o';
+const DEFAULT_MODEL = 'gpt-4o-mini';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -39,6 +32,12 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Methods': 'OPTIONS,POST',
   'Content-Type': 'application/json',
 };
+
+console.log('[tldr] cold start', {
+  node: process.version,
+  hasEnvKey: Boolean(process.env.OPENAI_API_KEY),
+  model: process.env.OPENAI_MODEL || DEFAULT_MODEL,
+});
 
 function text(value, bold = false) {
   return {
@@ -73,6 +72,7 @@ function buildTldrDocument(summary, takeaways) {
 }
 
 function jsonResponse(statusCode, body) {
+  console.log('[tldr] response', { statusCode, ok: body.ok, error: body.error?.slice?.(0, 200) });
   return {
     statusCode,
     headers: CORS_HEADERS,
@@ -89,6 +89,12 @@ function parseBody(event) {
 }
 
 async function generateTldr(content, apiKey, model) {
+  console.log('[tldr] calling OpenAI', {
+    model,
+    contentChars: content.length,
+    keyPrefix: String(apiKey).slice(0, 7),
+  });
+
   const response = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: {
@@ -106,8 +112,11 @@ async function generateTldr(content, apiKey, model) {
     }),
   });
 
+  console.log('[tldr] OpenAI status', response.status);
+
   if (!response.ok) {
     const errorBody = await response.text();
+    console.error('[tldr] OpenAI error body', errorBody.slice(0, 800));
     throw new Error(`OpenAI request failed (${response.status}): ${errorBody.slice(0, 500)}`);
   }
 
@@ -119,6 +128,7 @@ async function generateTldr(content, apiKey, model) {
   try {
     parsed = JSON.parse(raw);
   } catch {
+    console.error('[tldr] malformed model JSON', raw.slice(0, 500));
     throw new Error('OpenAI returned a malformed response. Try again.');
   }
 
@@ -128,50 +138,77 @@ async function generateTldr(content, apiKey, model) {
   if (!summary) throw new Error('OpenAI returned an empty summary. Try again.');
 
   const takeaways = (parsed.takeaways ?? []).map((t) => String(t).trim()).filter(Boolean);
+  console.log('[tldr] success', { takeaways: takeaways.length, summaryChars: summary.length });
   return buildTldrDocument(summary, takeaways);
 }
 
-export const handler = async (event) => {
-  const method = event.requestContext?.http?.method || event.httpMethod || 'POST';
+export const handler = async (event, context) => {
+  console.log('[tldr] invoke', {
+    requestId: context?.awsRequestId,
+    method: event.requestContext?.http?.method || event.httpMethod,
+    path: event.rawPath || event.path,
+    hasBody: Boolean(event.body),
+    isBase64Encoded: Boolean(event.isBase64Encoded),
+  });
 
-  if (method === 'OPTIONS') {
-    return { statusCode: 204, headers: CORS_HEADERS, body: '' };
-  }
-
-  if (method !== 'POST') {
-    return jsonResponse(405, { ok: false, error: 'Method not allowed. Use POST.' });
-  }
-
-  let body;
   try {
-    body = parseBody(event);
-  } catch {
-    return jsonResponse(400, { ok: false, error: 'Invalid JSON body.' });
-  }
+    const method = event.requestContext?.http?.method || event.httpMethod || 'POST';
 
-  const content = typeof body.content === 'string' ? body.content.trim() : '';
-  if (!content) {
-    return jsonResponse(400, { ok: false, error: 'No content provided to summarize.' });
-  }
+    if (method === 'OPTIONS') {
+      return { statusCode: 204, headers: CORS_HEADERS, body: '' };
+    }
 
-  const apiKey = body.openaiApiKey || process.env.OPENAI_API_KEY;
-  if (!apiKey) {
-    return jsonResponse(400, {
-      ok: false,
-      error:
-        'OpenAI API key missing. Set OPENAI_API_KEY on the Lambda, or pass openaiApiKey in the request body (from the app config screen).',
+    if (method !== 'POST') {
+      return jsonResponse(405, { ok: false, error: 'Method not allowed. Use POST.' });
+    }
+
+    let body;
+    try {
+      body = parseBody(event);
+    } catch (err) {
+      console.error('[tldr] invalid JSON body', err);
+      return jsonResponse(400, { ok: false, error: 'Invalid JSON body.' });
+    }
+
+    const content = typeof body.content === 'string' ? body.content.trim() : '';
+    console.log('[tldr] parsed body', {
+      contentChars: content.length,
+      hasRequestKey: Boolean(body.openaiApiKey),
+      hasEnvKey: Boolean(process.env.OPENAI_API_KEY),
+      model: body.openaiModel || process.env.OPENAI_MODEL || DEFAULT_MODEL,
     });
-  }
 
-  const model = body.openaiModel || process.env.OPENAI_MODEL || DEFAULT_MODEL;
+    if (!content) {
+      return jsonResponse(400, { ok: false, error: 'No content provided to summarize.' });
+    }
 
-  try {
-    const tldr = await generateTldr(content, apiKey, model);
-    return jsonResponse(200, { ok: true, tldr });
+    const apiKey = body.openaiApiKey || process.env.OPENAI_API_KEY;
+    if (!apiKey) {
+      return jsonResponse(400, {
+        ok: false,
+        error:
+          'OpenAI API key missing. Set OPENAI_API_KEY on the Lambda, or pass openaiApiKey in the request body (from the app config screen).',
+      });
+    }
+
+    const model = body.openaiModel || process.env.OPENAI_MODEL || DEFAULT_MODEL;
+
+    try {
+      const tldr = await generateTldr(content, apiKey, model);
+      return jsonResponse(200, { ok: true, tldr });
+    } catch (error) {
+      console.error('[tldr] generate failed', error);
+      return jsonResponse(500, {
+        ok: false,
+        error: error instanceof Error ? error.message : 'TL;DR generation failed.',
+      });
+    }
   } catch (error) {
+    // Last-resort catch so API Gateway never returns an empty opaque 500.
+    console.error('[tldr] unhandled', error);
     return jsonResponse(500, {
       ok: false,
-      error: error instanceof Error ? error.message : 'TL;DR generation failed.',
+      error: error instanceof Error ? error.message : 'Unhandled Lambda error.',
     });
   }
 };
