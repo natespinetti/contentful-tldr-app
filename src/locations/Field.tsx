@@ -206,7 +206,7 @@ const Field = () => {
 
   return (
     <Flex flexDirection="column" gap="spacingS">
-      <RichTextEditor sdk={sdk} isInitiallyDisabled={false} />
+      <RichTextEditor sdk={sdk} isInitiallyDisabled={false} withCharValidation={false} />
       <Flex>
         <Button
           variant="secondary"
