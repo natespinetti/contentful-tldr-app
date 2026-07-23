@@ -3,16 +3,28 @@ import { Button, Flex, Note } from '@contentful/f36-components';
 import { FieldAppSDK } from '@contentful/app-sdk';
 import { useSDK } from '@contentful/react-apps-toolkit';
 import { documentToPlainTextString } from '@contentful/rich-text-plain-text-renderer';
+import { BLOCKS, INLINES } from '@contentful/rich-text-types';
 import { RichTextEditor } from '@contentful/field-editor-rich-text';
 import { callGenerateTldrApi } from '../lib/callGenerateTldrApi';
 
 const TEXTUAL_FIELD_TYPES = ['Symbol', 'Text', 'RichText'];
 
 // How many levels of linked entries (blocks, and blocks nested inside
-// blocks) to resolve when gathering content.
+// blocks / rich text embeds) to resolve when gathering content.
 const MAX_REFERENCE_DEPTH = 2;
 
+const EMBEDDED_ENTRY_NODE_TYPES = new Set<string>([
+  BLOCKS.EMBEDDED_ENTRY,
+  INLINES.EMBEDDED_ENTRY,
+]);
+
 type EntryLink = { sys?: { type?: string; linkType?: string; id?: string } };
+
+type RichTextNode = {
+  nodeType?: string;
+  data?: { target?: EntryLink };
+  content?: RichTextNode[];
+};
 
 function isEntryLink(value: unknown): value is EntryLink & { sys: { id: string } } {
   const link = value as EntryLink;
@@ -29,10 +41,49 @@ function plainTextFromValue(fieldType: string, itemsType: string | undefined, va
   return String(value);
 }
 
+/** Collects unique entry IDs from embedded-entry-block / embedded-entry-inline nodes. */
+function collectEmbeddedEntryIds(node: unknown, ids: string[] = [], seen = new Set<string>()): string[] {
+  if (!node || typeof node !== 'object') return ids;
+
+  const richTextNode = node as RichTextNode;
+  if (richTextNode.nodeType && EMBEDDED_ENTRY_NODE_TYPES.has(richTextNode.nodeType)) {
+    const target = richTextNode.data?.target;
+    if (isEntryLink(target) && !seen.has(target.sys.id)) {
+      seen.add(target.sys.id);
+      ids.push(target.sys.id);
+    }
+  }
+
+  if (Array.isArray(richTextNode.content)) {
+    for (const child of richTextNode.content) {
+      collectEmbeddedEntryIds(child, ids, seen);
+    }
+  }
+
+  return ids;
+}
+
+async function resolveLinkedEntries(
+  sdk: FieldAppSDK,
+  entryIds: string[],
+  locale: string,
+  depth: number,
+  visited: Set<string>,
+  contentTypeCache: Map<string, any>
+): Promise<string[]> {
+  const sections: string[] = [];
+  for (const entryId of entryIds) {
+    sections.push(
+      ...(await collectLinkedEntryContent(sdk, entryId, locale, depth, visited, contentTypeCache))
+    );
+  }
+  return sections;
+}
+
 /**
  * Resolves a linked entry via the CMA and extracts its textual content,
- * recursing into any entries it links to (nested blocks) up to
- * MAX_REFERENCE_DEPTH.
+ * recursing into any entries it links to (nested blocks and rich text
+ * embeds) up to MAX_REFERENCE_DEPTH.
  */
 async function collectLinkedEntryContent(
   sdk: FieldAppSDK,
@@ -76,6 +127,9 @@ async function collectLinkedEntryContent(
     if (isTextual || isSymbolArray) {
       const text = plainTextFromValue(ctField.type, ctField.items?.type, value).trim();
       if (text) sections.push(`${ctField.name}: ${text}`);
+      if (ctField.type === 'RichText') {
+        nestedLinks.push(...collectEmbeddedEntryIds(value));
+      }
     } else if (isEntryLink(value)) {
       nestedLinks.push(value.sys.id);
     } else if (Array.isArray(value)) {
@@ -90,11 +144,9 @@ async function collectLinkedEntryContent(
     result.push(`[${contentType.name} block]\n${sections.join('\n')}`);
   }
 
-  for (const nestedId of nestedLinks) {
-    result.push(
-      ...(await collectLinkedEntryContent(sdk, nestedId, locale, depth + 1, visited, contentTypeCache))
-    );
-  }
+  result.push(
+    ...(await resolveLinkedEntries(sdk, nestedLinks, locale, depth + 1, visited, contentTypeCache))
+  );
 
   return result;
 }
@@ -102,8 +154,7 @@ async function collectLinkedEntryContent(
 /**
  * Collects every text-bearing field on the entry (except the TL;DR field
  * itself) into a labeled plain-text blob for summarization. Reference
- * fields (e.g. a landing page's dynamic Blocks field) are resolved via the
- * CMA and their textual content is included too.
+ * fields and entries embedded in Rich Text are resolved via the CMA.
  */
 async function collectEntryContent(sdk: FieldAppSDK): Promise<string> {
   const locale = sdk.field.locale;
@@ -128,6 +179,25 @@ async function collectEntryContent(sdk: FieldAppSDK): Promise<string> {
     if (isTextual || isSymbolArray) {
       const text = plainTextFromValue(ctField.type, ctField.items?.type, value).trim();
       if (text) sections.push(`${ctField.name}:\n${text}`);
+
+      // Rich Text may also embed entries; resolve those for summarization.
+      if (ctField.type === 'RichText') {
+        const embedSections = await resolveLinkedEntries(
+          sdk,
+          collectEmbeddedEntryIds(value),
+          locale,
+          1,
+          visited,
+          contentTypeCache
+        );
+        if (embedSections.length > 0) {
+          sections.push(
+            text
+              ? embedSections.join('\n\n')
+              : `${ctField.name}:\n\n${embedSections.join('\n\n')}`
+          );
+        }
+      }
       continue;
     }
 
@@ -143,12 +213,14 @@ async function collectEntryContent(sdk: FieldAppSDK): Promise<string> {
     }
 
     if (links.length > 0) {
-      const blockSections: string[] = [];
-      for (const entryId of links) {
-        blockSections.push(
-          ...(await collectLinkedEntryContent(sdk, entryId, locale, 1, visited, contentTypeCache))
-        );
-      }
+      const blockSections = await resolveLinkedEntries(
+        sdk,
+        links,
+        locale,
+        1,
+        visited,
+        contentTypeCache
+      );
       if (blockSections.length > 0) {
         sections.push(`${ctField.name}:\n\n${blockSections.join('\n\n')}`);
       }

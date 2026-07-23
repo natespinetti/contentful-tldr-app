@@ -1,7 +1,7 @@
 import Field from './Field';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import { mockCma, mockSdk } from '../../test/mocks';
-import { BLOCKS } from '@contentful/rich-text-types';
+import { BLOCKS, INLINES } from '@contentful/rich-text-types';
 import { vi } from 'vitest';
 
 vi.mock('@contentful/react-apps-toolkit', () => ({
@@ -12,6 +12,29 @@ vi.mock('@contentful/react-apps-toolkit', () => ({
 vi.mock('@contentful/field-editor-rich-text', () => ({
   RichTextEditor: () => <div data-testid="rich-text-editor" />,
 }));
+
+const tldrDocument = {
+  nodeType: BLOCKS.DOCUMENT,
+  data: {},
+  content: [
+    {
+      nodeType: BLOCKS.PARAGRAPH,
+      data: {},
+      content: [{ nodeType: 'text', value: 'generated summary', marks: [], data: {} }],
+    },
+  ],
+};
+
+function stubGenerateApi() {
+  const payload = JSON.stringify({ ok: true, tldr: tldrDocument });
+  const fetchMock = vi.fn().mockResolvedValue({
+    ok: true,
+    text: async () => payload,
+    json: async () => JSON.parse(payload),
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
 
 describe('Field component', () => {
   it('renders the Generate TL;DR button', () => {
@@ -55,23 +78,7 @@ describe('Field component', () => {
       ],
     });
 
-    const tldrDocument = {
-      nodeType: BLOCKS.DOCUMENT,
-      data: {},
-      content: [
-        {
-          nodeType: BLOCKS.PARAGRAPH,
-          data: {},
-          content: [{ nodeType: 'text', value: 'generated summary', marks: [], data: {} }],
-        },
-      ],
-    };
-
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ ok: true, tldr: tldrDocument }),
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    const fetchMock = stubGenerateApi();
 
     const { getByText } = render(<Field />);
     fireEvent.click(getByText('Generate TL;DR'));
@@ -87,5 +94,100 @@ describe('Field component', () => {
     expect(body.content).toContain('[Hero block]');
 
     await waitFor(() => expect(mockSdk.field.setValue).toHaveBeenCalledWith(tldrDocument));
+  });
+
+  it('resolves entries embedded inside a Rich Text Content field', async () => {
+    mockSdk.contentType.fields = [
+      { id: 'content', name: 'Content', type: 'RichText' },
+      { id: 'tldr', name: 'TL;DR', type: 'RichText' },
+    ];
+    mockSdk.entry.fields = {
+      content: {
+        id: 'content',
+        locales: ['en-US'],
+        getValue: vi.fn().mockReturnValue({
+          nodeType: BLOCKS.DOCUMENT,
+          data: {},
+          content: [
+            {
+              nodeType: BLOCKS.PARAGRAPH,
+              data: {},
+              content: [{ nodeType: 'text', value: 'Intro paragraph.', marks: [], data: {} }],
+            },
+            {
+              nodeType: BLOCKS.EMBEDDED_ENTRY,
+              data: {
+                target: { sys: { type: 'Link', linkType: 'Entry', id: 'callout-1' } },
+              },
+              content: [],
+            },
+            {
+              nodeType: BLOCKS.PARAGRAPH,
+              data: {},
+              content: [
+                {
+                  nodeType: INLINES.EMBEDDED_ENTRY,
+                  data: {
+                    target: { sys: { type: 'Link', linkType: 'Entry', id: 'badge-1' } },
+                  },
+                  content: [],
+                },
+                { nodeType: 'text', value: ' after inline embed.', marks: [], data: {} },
+              ],
+            },
+          ],
+        }),
+      },
+    };
+
+    mockSdk.cma.entry.get.mockImplementation(async ({ entryId }: { entryId: string }) => {
+      if (entryId === 'callout-1') {
+        return {
+          sys: { contentType: { sys: { id: 'callout' } } },
+          fields: {
+            title: { 'en-US': 'Callout title' },
+            body: { 'en-US': 'Callout body copy' },
+          },
+        };
+      }
+      return {
+        sys: { contentType: { sys: { id: 'badge' } } },
+        fields: {
+          label: { 'en-US': 'Inline badge label' },
+        },
+      };
+    });
+    mockSdk.cma.contentType.get.mockImplementation(async ({ contentTypeId }: { contentTypeId: string }) => {
+      if (contentTypeId === 'callout') {
+        return {
+          name: 'Callout',
+          fields: [
+            { id: 'title', name: 'Title', type: 'Symbol' },
+            { id: 'body', name: 'Body', type: 'Text' },
+          ],
+        };
+      }
+      return {
+        name: 'Badge',
+        fields: [{ id: 'label', name: 'Label', type: 'Symbol' }],
+      };
+    });
+
+    const fetchMock = stubGenerateApi();
+
+    const { getByText } = render(<Field />);
+    fireEvent.click(getByText('Generate TL;DR'));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.content).toContain('Intro paragraph.');
+    expect(body.content).toContain('Callout title');
+    expect(body.content).toContain('Callout body copy');
+    expect(body.content).toContain('[Callout block]');
+    expect(body.content).toContain('Inline badge label');
+    expect(body.content).toContain('[Badge block]');
+    expect(mockSdk.cma.entry.get).toHaveBeenCalledWith({ entryId: 'callout-1' });
+    expect(mockSdk.cma.entry.get).toHaveBeenCalledWith({ entryId: 'badge-1' });
   });
 });
